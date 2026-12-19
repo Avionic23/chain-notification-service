@@ -1,0 +1,17 @@
+# IDE (GoLand data sources can hold saved database credentials)
+.idea/
+.vscode/
+*.iml
+
+# Local environment and secrets
+.env
+.env.*
+
+# Build output
+/bin/
+*.test
+*.out
+coverage.*
+
+# OS
+.DS_Store

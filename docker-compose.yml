@@ -1,0 +1,74 @@
+# Local development infrastructure.
+#   make up        start everything
+#   make db-up     start Postgres only      make migrate   apply migrations
+#   make mq-up     start RabbitMQ only      make mq-ui     open the management UI
+#   make chain-up  start anvil only         make txgen     send test transfers
+services:
+  postgres:
+    image: postgres:18-alpine
+    container_name: notification-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-notify}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-notify}
+      POSTGRES_DB: ${POSTGRES_DB:-notify}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      # Postgres 18 images keep data under /var/lib/postgresql/<major>/,
+      # so the volume is mounted one level up.
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  rabbitmq:
+    image: rabbitmq:4-management
+    container_name: notification-rabbitmq
+    # RabbitMQ stores its data under the node name (rabbit@<hostname>).
+    # A fixed hostname keeps the same data across container re-creation.
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-notify}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-notify}
+    ports:
+      - "${RABBITMQ_PORT:-5672}:5672"       # AMQP
+      - "${RABBITMQ_UI_PORT:-15672}:15672"  # management UI + HTTP API
+    volumes:
+      - mqdata:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 10s
+
+  # Local EVM chain (CAIP-2 eip155:31337) for end-to-end tests.
+  # State lives in memory only: restarting the container starts a new chain
+  # from block 0 (use `make chain-reset`, which also clears the chain's rows
+  # in Postgres). Ten prefunded accounts come from the default test mnemonic.
+  # ANVIL_BLOCK_TIME=0 switches to automine (one block per transaction).
+  anvil:
+    image: ghcr.io/foundry-rs/foundry:v1.10.1
+    container_name: notification-anvil
+    # The image's entrypoint is `sh -c`, so the command is a single string.
+    command:
+      - >-
+        exec anvil --host 0.0.0.0 --port 8545 --chain-id 31337
+        $$([ "$$ANVIL_BLOCK_TIME" != 0 ] && echo --block-time $$ANVIL_BLOCK_TIME)
+    environment:
+      ANVIL_BLOCK_TIME: ${ANVIL_BLOCK_TIME:-2}
+    ports:
+      - "${ANVIL_PORT:-8545}:8545"
+    healthcheck:
+      test: ["CMD", "cast", "block-number", "--rpc-url", "http://127.0.0.1:8545"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  pgdata:
+    name: notification-service_pgdata
+  mqdata:
+    name: notification-service_mqdata
