@@ -81,6 +81,13 @@ func hasCode(err error, codes ...string) bool {
 	return ok && slices.Contains(codes, pgErr.Code)
 }
 
+// IsForeignKeyViolation reports a foreign key violation (23503): the row
+// refers to something that doesn't exist, e.g. a chain missing from chains.
+// Permanent: retrying gives the same answer.
+func IsForeignKeyViolation(err error) bool {
+	return hasCode(err, "23503")
+}
+
 // IsUniqueViolation reports a unique constraint violation (23505). With
 // idempotent writes this usually means "already done"; prefer
 // ON CONFLICT DO NOTHING so it never surfaces as an error.
