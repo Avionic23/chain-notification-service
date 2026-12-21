@@ -187,7 +187,7 @@ func (e env) expectEmpty(t *testing.T, queue string) {
 
 func (e env) publisher(t *testing.T) *Publisher {
 	t.Helper()
-	p, err := NewPublisher(e.cfg, ExchangeBlocks)
+	p, err := NewPublisher(e.cfg, ExchangeBlocks, PublisherOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
