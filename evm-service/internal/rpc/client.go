@@ -47,7 +47,8 @@ type Client struct {
 
 // New dials url and checks that the node serves chainID (CAIP-2, e.g.
 // "eip155:1"), so a misconfigured endpoint fails at startup instead of
-// feeding another chain's blocks into the pipeline.
+// feeding another chain's blocks into the pipeline. A wrong API key or URL
+// path fails here too, as ErrUnauthorized or ErrUnsupported.
 func New(ctx context.Context, url, chainID string, opts Options) (*Client, error) {
 	opts.setDefaults()
 	if err := opts.Retry.Validate(); err != nil {
@@ -133,16 +134,21 @@ func (t Tag) blockNumber() (*big.Int, error) {
 // HeaderByTag returns the header of the block the tag currently points to.
 //
 // Chains and nodes without proof-of-stake finality (pre-merge chains, some
-// L2s, a node still syncing) may not know safe/finalized; they answer with
-// an error that comes back as ErrNotFound, so configure Latest with a
-// confirmation depth for those.
+// L2s) may not know safe/finalized. Geth answers "safe block not found",
+// which comes back as ErrNotFound, the same as a node still syncing; nodes
+// that reject the tag as an invalid param come back as ErrUnsupported.
+// Configure Latest with a confirmation depth for those chains.
 func (c *Client) HeaderByTag(ctx context.Context, tag Tag) (*types.Header, error) {
 	n, err := tag.blockNumber()
 	if err != nil {
 		return nil, err
 	}
 	return withRetry(ctx, c, "eth_getBlockByNumber "+string(tag), func(ctx context.Context) (*types.Header, error) {
-		return c.eth.HeaderByNumber(ctx, n)
+		h, err := c.eth.HeaderByNumber(ctx, n)
+		if tag != Latest && isInvalidParams(err) {
+			return nil, tagRejectedError{err}
+		}
+		return h, err
 	})
 }
 
