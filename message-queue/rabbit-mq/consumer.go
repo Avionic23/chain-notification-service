@@ -107,7 +107,9 @@ func NewConsumer(cfg Config, queue string, opts ConsumerOptions) (*Consumer, err
 // with backoff. On shutdown it stops taking new messages, lets in-flight
 // handlers finish (up to ShutdownTimeout), and returns nil. Messages that were
 // prefetched but not processed go back to the queue when the connection closes.
-// It returns an error only when it gives up reconnecting (Reconnect.Attempts).
+// It returns an error when it gives up reconnecting (Reconnect.Attempts), and
+// at once, wrapping mq.ErrMisconfigured, when the broker refuses the setup
+// (credentials, permissions, a missing queue): reconnecting can't fix that.
 func (c *Consumer) Run(ctx context.Context, h mq.Handler) error {
 	if h == nil {
 		return errors.New("rabbitmq: nil handler")
@@ -125,6 +127,11 @@ func (c *Consumer) Run(ctx context.Context, h mq.Handler) error {
 		err := c.session(ctx, hctx, h)
 		if ctx.Err() != nil {
 			return nil
+		}
+		if misconfigured(err) {
+			// Wrong credentials, a missing queue, no permission: reconnecting
+			// gives the same answer, so stop and let main exit non-zero.
+			return fmt.Errorf("%w: consumer for queue %s: %w", mq.ErrMisconfigured, c.queue, err)
 		}
 		if time.Since(started) > time.Minute {
 			reconnect.Reset() // the last session was healthy: start over
