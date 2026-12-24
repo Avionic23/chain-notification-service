@@ -15,7 +15,7 @@ type Config struct {
 	// amqp://user:pass@host:5672/vhost. Contains a password: never log it.
 	URL string
 	// Identifies the client: the connection name in the management UI and the
-	// AppId of published messages, e.g. "chain-service".
+	// AppId of published messages, e.g. "scanner".
 	Name string
 	// Declared on every (re)connect, so a broker that lost its state is
 	// repaired automatically. nil = declare nothing.
