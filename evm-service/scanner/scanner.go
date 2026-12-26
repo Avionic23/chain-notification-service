@@ -110,6 +110,12 @@ type Scanner struct {
 	log    *slog.Logger
 
 	ahead bool // the cursor was past the head on the last tick (logged once)
+
+	// The block a first run (no cursor yet) starts at, chosen once: until a
+	// cursor is saved, every tick starts there, not at the head of the
+	// moment, so blocks mined while the first publishes fail aren't skipped.
+	start    uint64
+	hasStart bool
 }
 
 // New creates a scanner for chain (CAIP-2, e.g. "eip155:1"). key is the
@@ -211,16 +217,26 @@ func (s *Scanner) tick(ctx context.Context) (more bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	// First run: start at the head. History before it is a backfill's job,
-	// not the scanner's (it would flood users with old transfers).
-	from := headNum
-	if ok {
+	var from uint64
+	switch {
+	case ok:
 		if cur.Number >= headNum {
 			s.noteAhead(cur.Number, headNum)
 			return false, nil
 		}
 		from = cur.Number + 1
-	} else {
+	case s.hasStart:
+		// A first run whose first publishes failed: keep its start, or the
+		// blocks mined since would be skipped.
+		if s.start > headNum {
+			return false, nil // a lagging node behind our start: wait for it
+		}
+		from = s.start
+	default:
+		// First run: start at the head. History before it is a backfill's
+		// job, not the scanner's (it would flood users with old transfers).
+		s.start, s.hasStart = headNum, true
+		from = headNum
 		s.log.Info("no cursor yet, starting at the head", "block", headNum)
 	}
 	if s.ahead {

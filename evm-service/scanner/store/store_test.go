@@ -52,6 +52,32 @@ func testChain(t *testing.T, db *postgres.DB) string {
 
 const hashA = "0x1111111111111111111111111111111111111111111111111111111111111111"
 
+func TestChain(t *testing.T) {
+	db := testDB(t)
+	s, ctx := New(db), context.Background()
+
+	id := testChain(t, db) // inserted with enabled = false (the column default)
+	c, ok, err := s.Chain(ctx, id)
+	if err != nil || !ok || c != (Chain{ID: id, Name: "store test", Enabled: false}) {
+		t.Fatalf("got %+v, %v, %v", c, ok, err)
+	}
+
+	if _, err := db.Exec(ctx, `UPDATE chains SET enabled = true WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if c, _, _ := s.Chain(ctx, id); !c.Enabled {
+		t.Fatalf("enabled not read: %+v", c)
+	}
+}
+
+func TestChainMissingIsNotAnError(t *testing.T) {
+	db := testDB(t)
+	c, ok, err := New(db).Chain(context.Background(), "eip155:424242424242")
+	if err != nil || ok || c != (Chain{}) {
+		t.Fatalf("got %+v, %v, %v; want zero, false, nil", c, ok, err)
+	}
+}
+
 func TestCursorMissingIsNotAnError(t *testing.T) {
 	db := testDB(t)
 	s := New(db)
