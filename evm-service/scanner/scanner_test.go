@@ -265,6 +265,39 @@ func TestFirstTickStartsAtHead(t *testing.T) {
 	}
 }
 
+// Found by the component test: a first run whose first publish failed had
+// no cursor yet, so the retry started at the new head and skipped the
+// blocks mined in between.
+func TestFirstRunKeepsItsStartUntilACursorIsSaved(t *testing.T) {
+	st, node := &fakeStore{}, &fakeNode{head: 500}
+	pub := &fakePublisher{failAt: 500, err: fmt.Errorf("%w: reset", mq.ErrUnavailable)} // fails once
+	s := newTestScanner(t, st, node, pub, fastOptions(10))
+
+	if _, err := s.tick(context.Background()); !errors.Is(err, mq.ErrUnavailable) {
+		t.Fatalf("first tick: %v, want ErrUnavailable", err)
+	}
+	if _, ok := st.cursor(); ok {
+		t.Fatal("cursor saved although nothing was published")
+	}
+
+	// A lagging node reports a head below the start: wait, publish nothing.
+	node.setHead(498)
+	if more, err := s.tick(context.Background()); err != nil || more || len(pub.numbers()) != 0 || len(st.saves) != 0 {
+		t.Fatalf("behind the start: more=%v err=%v published=%v saved=%v", more, err, pub.numbers(), st.saved())
+	}
+
+	node.setHead(503)
+	if _, err := s.tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := pub.numbers(); !slices.Equal(got, seq(500, 503)) {
+		t.Fatalf("published %v, want 500..503 (the start chosen on the first tick)", got)
+	}
+	if cur, _ := st.cursor(); cur.Number != 503 {
+		t.Fatalf("cursor %d, want 503", cur.Number)
+	}
+}
+
 func TestPublishedMessage(t *testing.T) {
 	st, node, pub := &fakeStore{cur: &store.Cursor{Number: 41}}, &fakeNode{head: 42}, &fakePublisher{}
 	s := newTestScanner(t, st, node, pub, fastOptions(10))
@@ -639,8 +672,13 @@ func TestInvariantsUnderRandomFailures(t *testing.T) {
 				}
 				return nil
 			}
+			// Odd seeds resume from a cursor; even seeds are a first run, which
+			// must start at the head of its first tick and keep that start.
 			const start = 1000
-			st := &fakeStore{cur: &store.Cursor{Number: start - 1}, flaky: flaky}
+			st := &fakeStore{flaky: flaky}
+			if seed%2 == 1 {
+				st.cur = &store.Cursor{Number: start - 1}
+			}
 			node := &fakeNode{head: start}
 			pub := &fakePublisher{flaky: flaky}
 			s := newTestScanner(t, st, node, pub, fastOptions(1+rng.IntN(8)))
@@ -665,14 +703,16 @@ func TestInvariantsUnderRandomFailures(t *testing.T) {
 				}
 				verified = max(verified, cur.Number)
 			}
+			// The head moves after each tick, so a first run's first tick
+			// sees block start, the start the gap check below expects.
 			for range 500 {
-				head += uint64(rng.IntN(4))
-				node.setHead(head)
 				_, err := s.tick(context.Background())
 				if errors.Is(err, store.ErrCursorRegressed) {
 					t.Fatalf("cursor regressed: %v", err)
 				}
 				check()
+				head += uint64(rng.IntN(4))
+				node.setHead(head)
 			}
 
 			failing = false
