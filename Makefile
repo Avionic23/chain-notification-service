@@ -34,7 +34,7 @@ GOOSE := GOOSE_DRIVER=postgres GOOSE_DBSTRING="$(DB_URL)" GOOSE_MIGRATION_DIR=$(
         db-up db-down db-reset db-psql \
         mq-up mq-down mq-reset mq-ui mq-logs mq-status \
         chain-up chain-down chain-reset chain-logs chain-head chain-mine chain-reorg \
-        seed txgen contracts \
+        seed txgen contracts run-scanner \
         migrate migrate-down migrate-down-to migrate-redo migrate-reset migrate-status migrate-version \
         migration test test-integration
 
@@ -136,6 +136,13 @@ txgen: ## Send test transfers to the watched wallets: make txgen ARGS="-n 50 -in
 contracts: ## Recompile cmd/txgen/contracts (needs Docker; runs solc under amd64 emulation on ARM)
 	docker run --rm --platform linux/amd64 -v "$(CURDIR)/cmd/txgen/contracts:/src" ethereum/solc:0.8.28 \
 		--optimize --bin --abi --overwrite -o /src/build /src/TestTokens.sol
+
+## ---- services ----
+
+run-scanner: ## Scan the anvil chain and publish its blocks (make up first; Ctrl-C stops)
+	CHAIN="$(CHAIN)" RPC_URL="$(RPC_URL)" POSTGRES_URL="$(DB_URL)" AMQP_URL="$(AMQP_URL)" \
+	LOG_FORMAT=text LOG_LEVEL=$(or $(LOG_LEVEL),debug) \
+		go run ./evm-service/cmd/scanner
 
 ## ---- migrations ----
 

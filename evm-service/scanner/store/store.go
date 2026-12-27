@@ -1,6 +1,7 @@
-// Package store is the chain service's (scanner's) access to Postgres: its
-// per-chain cursor in chain_cursors. The scanner depends on a small
-// interface it declares itself; this package is the Postgres implementation.
+// Package store is the scanner's access to Postgres: its per-chain cursor in
+// chain_cursors, and the chains row it checks at startup. The scanner depends
+// on a small interface it declares itself; this package is the Postgres
+// implementation.
 package store
 
 import (
@@ -36,6 +37,27 @@ type Store struct {
 
 func New(db *postgres.DB) *Store {
 	return &Store{db: db}
+}
+
+// Chain is the part of a chains row the scanner checks before it starts.
+type Chain struct {
+	ID      string
+	Name    string
+	Enabled bool
+}
+
+// Chain returns the chains row of id. ok is false when there is none.
+func (s *Store) Chain(ctx context.Context, id string) (c Chain, ok bool, err error) {
+	err = s.db.QueryRow(ctx,
+		`SELECT id, name, enabled FROM chains WHERE id = $1`,
+		id).Scan(&c.ID, &c.Name, &c.Enabled)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Chain{}, false, nil
+	}
+	if err != nil {
+		return Chain{}, false, fmt.Errorf("store: load chain %s: %w", id, err)
+	}
+	return c, true, nil
 }
 
 // Cursor returns the chain's cursor. ok is false when the chain has none

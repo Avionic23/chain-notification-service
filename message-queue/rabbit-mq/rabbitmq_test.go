@@ -111,7 +111,11 @@ func TestRunReturnsNilWhenCancelledDuringReconnectWait(t *testing.T) {
 //
 //	RABBITMQ_TEST_URL=amqp://notify:notify@localhost:5672/ go test ./message-queue/rabbit-mq/
 
-const testChain = "eip155:31337"
+// testChain is a chain no service scans, so these tests own its queues: they
+// purge them and expect only their own messages there. Not anvil's
+// eip155:31337: the scanner's component tests publish to that chain's queue
+// at the same time (go test runs packages in parallel).
+const testChain = "eip155:900001"
 
 var (
 	testQueue = BlocksQueue(testChain)

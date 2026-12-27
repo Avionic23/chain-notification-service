@@ -49,7 +49,7 @@ func TestTopologyValidate(t *testing.T) {
 //
 //	RABBITMQ_TEST_URL=amqp://notify:notify@localhost:5672/ go test ./message-queue/rabbit-mq/
 //
-// It declares the real topology with the local anvil chain (eip155:31337) and
+// It declares the real topology with the test chain (see testChain) and
 // purges the queues it touches.
 func TestTopologyDeclare(t *testing.T) {
 	url := os.Getenv("RABBITMQ_TEST_URL")
@@ -67,7 +67,7 @@ func TestTopologyDeclare(t *testing.T) {
 	}
 	t.Cleanup(func() { ch.Close() })
 
-	const chain = "eip155:31337"
+	const chain = testChain
 	work, dlq := BlocksQueue(chain), DLQ(BlocksQueue(chain))
 	tp := Topology{Chains: []string{chain}}
 
