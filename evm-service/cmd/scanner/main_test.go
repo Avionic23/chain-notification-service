@@ -39,6 +39,7 @@ import (
 	"notification-service/internal/backoff"
 	"notification-service/internal/events"
 	"notification-service/internal/postgres"
+	mq "notification-service/message-queue"
 	rabbitmq "notification-service/message-queue/rabbit-mq"
 )
 
@@ -502,21 +503,88 @@ func TestScannerResumesAfterRestart(t *testing.T) {
 	checkContiguous(t, second, saved+1)
 }
 
+// testChain inserts a chains row with a random id for the duration of the test.
+func testChain(t *testing.T, db *postgres.DB, enabled bool) string {
+	t.Helper()
+	id := fmt.Sprintf("eip155:9%08d", rand.IntN(1e8))
+	if _, err := db.Exec(context.Background(),
+		`INSERT INTO chains (id, name, native_symbol, native_decimals, enabled) VALUES ($1, 'test chain', 'TST', 18, $2)`,
+		id, enabled); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = db.Exec(context.Background(), `DELETE FROM chains WHERE id = $1`, id) })
+	return id
+}
+
+// runToFailure runs the scanner with a configuration it must refuse at
+// startup, and returns run's error. Refusing means exiting promptly: a
+// misconfiguration retried forever looks like a healthy, idle service.
+func runToFailure(t *testing.T, cfg config) error {
+	t.Helper()
+	// RabbitMQ waits ~3s before closing a connection whose login failed (it
+	// slows down password guessing), so a refusal is never instant.
+	const promptly = 10 * time.Second
+	ctx, cancel := context.WithTimeout(context.Background(), waitTimeout)
+	defer cancel()
+	began := time.Now()
+	err := run(ctx, cfg, slog.New(slog.NewTextHandler(t.Output(), nil)))
+	if err == nil {
+		t.Fatal("run accepted the configuration")
+	}
+	took := time.Since(began)
+	if took > promptly {
+		t.Fatalf("run took %s to refuse the configuration, want under %s: %v", took, promptly, err)
+	}
+	t.Logf("refused in %s: %v", took.Round(time.Millisecond), err)
+	return err
+}
+
+// The most dangerous mistake: a node of another chain behind the RPC URL
+// would feed its blocks into the pipeline under the configured chain's name.
+func TestRunRefusesANodeOfAnotherChain(t *testing.T) {
+	h := newHarness(t)
+	// Enabled and in the table, like eip155:1 from the migrations, but
+	// private to this test.
+	h.cfg.Chain = testChain(t, h.db, true)
+
+	err := runToFailure(t, h.cfg) // RPCURL is still anvil's
+	if want := "serves " + anvilChain + ", want " + h.cfg.Chain; !strings.Contains(err.Error(), want) {
+		t.Fatalf("run = %v, want an error containing %q", err, want)
+	}
+	c, ok, err := store.New(h.db).Cursor(context.Background(), h.cfg.Chain)
+	if err != nil || ok {
+		t.Fatalf("cursor of %s: %+v, %v, %v; want none", h.cfg.Chain, c, ok, err)
+	}
+}
+
+func TestRunRefusesWrongBrokerCredentials(t *testing.T) {
+	h := newHarness(t)
+	u, err := url.Parse(h.cfg.AMQPURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const password = "not-the-password"
+	u.User = url.UserPassword(u.User.Username(), password)
+	h.cfg.AMQPURL = u.String()
+
+	err = runToFailure(t, h.cfg)
+	if !errors.Is(err, mq.ErrMisconfigured) {
+		t.Fatalf("run = %v, want mq.ErrMisconfigured (never retried)", err)
+	}
+	if strings.Contains(err.Error(), password) {
+		t.Fatalf("error leaks the password: %v", err)
+	}
+	if got := h.drain(t); len(got) > 0 {
+		t.Fatalf("blocks published despite the refused connection: %v", got)
+	}
+}
+
 func TestRunRefusesUnknownOrDisabledChain(t *testing.T) {
 	pgURL := os.Getenv("POSTGRES_TEST_URL")
 	if pgURL == "" {
 		t.Skip("POSTGRES_TEST_URL not set")
 	}
-	db := testDB(t, pgURL)
-	ctx := context.Background()
-
-	disabled := fmt.Sprintf("eip155:9%08d", rand.IntN(1e8))
-	if _, err := db.Exec(ctx,
-		`INSERT INTO chains (id, name, native_symbol, native_decimals, enabled) VALUES ($1, 'disabled test', 'TST', 18, false)`,
-		disabled); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _, _ = db.Exec(context.Background(), `DELETE FROM chains WHERE id = $1`, disabled) })
+	disabled := testChain(t, testDB(t, pgURL), false)
 
 	for _, tt := range []struct {
 		chain, want string
