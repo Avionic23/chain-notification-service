@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,9 +27,15 @@ const (
 	TransferBatchType = "transfers.v1"
 )
 
-// TransferBatch carries the transfers of one block that touch at least one
-// watched address. One message per block keeps the block's facts in one place
-// and lets the consumer insert them in one transaction.
+// TransferBatch carries every transfer of one block; a block without
+// transfers publishes no batch. The consumer picks the ones that touch a
+// watched address. One message per block keeps the block's facts in one
+// place and lets the consumer insert them in one transaction.
+//
+// v1 is final: the block service processes only blocks its chain considers
+// final (the scanner follows a "finalized" or "safe" head), so a batch is
+// never corrected or withdrawn. Reporting transfers earlier, with
+// corrections after a reorg, would be a new version.
 type TransferBatch struct {
 	V           int        `json:"v"`
 	Chain       string     `json:"chain"` // CAIP-2
@@ -43,8 +50,9 @@ type TransferBatch struct {
 // consumer stores them as NULL.
 type Transfer struct {
 	// Deterministic and built only from facts that survive reorgs and
-	// redeliveries (no block hash or number), prefixed with the chain, e.g.
-	// "eip155:1:0xabc…:log:3". The dedup key in user_transactions.
+	// redeliveries (no block hash or number), prefixed with the chain. The
+	// dedup key in user_transactions. On EVM it is built by EVMNativeEventID
+	// or EVMLogEventID, and starts with "<chain>:<tx_id>:".
 	EventID string       `json:"event_id"`
 	TxID    string       `json:"tx_id"` // tx hash / signature
 	Kind    TransferKind `json:"kind"`
@@ -58,6 +66,24 @@ type Transfer struct {
 	// Chain-specific facts for display only (log index, token standard,
 	// instruction index, memo). A JSON object, or omitted.
 	Details json.RawMessage `json:"details,omitempty"`
+}
+
+// EVMNativeEventID is the event id of a transaction's own value transfer
+// (tx.value > 0): "<chain>:<txHash>:native".
+func EVMNativeEventID(chainID, txHash string) string {
+	return chainID + ":" + txHash + ":native"
+}
+
+// EVMLogEventID is the event id of a transfer emitted as a log (ERC-20,
+// ERC-721, ERC-1155): "<chain>:<txHash>:log:<i>", where i is the log's
+// position in its transaction's receipt (0 for the tx's first log).
+//
+// Not the log's logIndex, which counts across the whole block: if the
+// transaction is included in another block after a reorg, logIndex changes
+// and the same transfer would get a new id. Its position in the receipt
+// stays the same. (The block-wide logIndex can go into Details.)
+func EVMLogEventID(chainID, txHash string, i uint) string {
+	return chainID + ":" + txHash + ":log:" + strconv.FormatUint(uint64(i), 10)
 }
 
 // Validate checks the batch against the v1 contract. Errors wrap ErrInvalid.
@@ -101,6 +127,11 @@ func (t Transfer) validate(chainID string) error {
 	}
 	if err := checkHash(chainID, "tx_id", t.TxID); err != nil {
 		return err
+	}
+	// An id that names another transaction would deduplicate the wrong
+	// transfers. Non-EVM formats aren't fixed yet, so only EVM is checked.
+	if chain.IsEVM(chainID) && !strings.HasPrefix(t.EventID, chainID+":"+t.TxID+":") {
+		return invalid("event_id: %q must start with %q", t.EventID, chainID+":"+t.TxID+":")
 	}
 	if t.From != "" {
 		if err := checkAddress(chainID, "from", t.From); err != nil {
