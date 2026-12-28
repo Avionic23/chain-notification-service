@@ -84,12 +84,13 @@ func validBatch() TransferBatch {
 		BlockHash:   hash64,
 		BlockTime:   time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC),
 		Transfers: []Transfer{
-			{EventID: evmChain + ":" + txHash + ":native", TxID: txHash, Kind: TransferNative,
+			{EventID: EVMNativeEventID(evmChain, txHash), TxID: txHash, Kind: TransferNative,
 				From: alice, To: bob, Value: "1000000000000000000"},
-			{EventID: evmChain + ":" + txHash + ":log:3", TxID: txHash, Kind: TransferToken,
+			// The tx's first and second logs; 57 is the first one's logIndex in the block.
+			{EventID: EVMLogEventID(evmChain, txHash, 0), TxID: txHash, Kind: TransferToken,
 				From: alice, To: bob, Asset: usdc, Value: "2500000",
-				Details: json.RawMessage(`{"log_index":3,"standard":"erc20"}`)},
-			{EventID: evmChain + ":" + txHash + ":log:4", TxID: txHash, Kind: TransferNFT,
+				Details: json.RawMessage(`{"log_index":57,"standard":"erc20"}`)},
+			{EventID: EVMLogEventID(evmChain, txHash, 1), TxID: txHash, Kind: TransferNFT,
 				From: alice, To: bob, Asset: usdc, TokenID: "42", Value: "1"},
 		},
 	}
@@ -128,6 +129,10 @@ func TestTransferBatchValidate(t *testing.T) {
 		{"event id other chain", func(b *TransferBatch) { b.Transfers[0].EventID = "eip155:8453:" + txHash + ":native" }, "transfers[0]: event_id"},
 		{"event id only prefix", func(b *TransferBatch) { b.Transfers[0].EventID = evmChain + ":" }, "event_id"},
 		{"event id with space", func(b *TransferBatch) { b.Transfers[0].EventID = evmChain + ":a b" }, "event_id"},
+		{"EVM event id of another tx", func(b *TransferBatch) {
+			b.Transfers[0].EventID = EVMNativeEventID(evmChain, hash64)
+		}, "transfers[0]: event_id"},
+		{"EVM event id without the tx", func(b *TransferBatch) { b.Transfers[0].EventID = evmChain + ":native" }, "event_id"},
 		{"bad tx id", func(b *TransferBatch) { b.Transfers[0].TxID = "0x123" }, "tx_id"},
 		{"unknown kind", func(b *TransferBatch) { b.Transfers[0].Kind = "stake" }, "kind"},
 
@@ -186,9 +191,9 @@ func TestTransferBatchJSON(t *testing.T) {
 		`"block_time":"2026-12-16T10:00:00Z","transfers":[` +
 		`{"event_id":"eip155:1:` + txHash + `:native","tx_id":"` + txHash + `","kind":"native",` +
 		`"from":"` + alice + `","to":"` + bob + `","value":"1000000000000000000"},` +
-		`{"event_id":"eip155:1:` + txHash + `:log:3","tx_id":"` + txHash + `","kind":"token",` +
+		`{"event_id":"eip155:1:` + txHash + `:log:0","tx_id":"` + txHash + `","kind":"token",` +
 		`"from":"` + alice + `","to":"` + bob + `","asset":"` + usdc + `","value":"2500000",` +
-		`"details":{"log_index":3,"standard":"erc20"}}]}`
+		`"details":{"log_index":57,"standard":"erc20"}}]}`
 	if string(got) != want {
 		t.Fatalf("JSON changed:\n got: %s\nwant: %s", got, want)
 	}
@@ -199,6 +204,22 @@ func TestTransferBatchJSON(t *testing.T) {
 	}
 	if err := back.Validate(); err != nil {
 		t.Fatalf("round-tripped batch invalid: %v", err)
+	}
+}
+
+// Event ids are stored as dedup keys: changing a format re-notifies every
+// transfer already stored under the old one, so pin them.
+func TestEVMEventIDs(t *testing.T) {
+	if got, want := EVMNativeEventID(evmChain, txHash), "eip155:1:"+txHash+":native"; got != want {
+		t.Errorf("native: got %s, want %s", got, want)
+	}
+	if got, want := EVMLogEventID(evmChain, txHash, 12), "eip155:1:"+txHash+":log:12"; got != want {
+		t.Errorf("log: got %s, want %s", got, want)
+	}
+	// The longest realistic EVM id still fits event_id's 128 characters.
+	long := EVMLogEventID("eip155:"+strings.Repeat("9", 32), txHash, math.MaxUint32)
+	if !textRe.MatchString(long) {
+		t.Errorf("%d-character id %q does not fit event_id", len(long), long)
 	}
 }
 
