@@ -34,8 +34,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	amqp "github.com/rabbitmq/amqp091-go"
 
-	"notification-service/evm-service/scanner"
-	"notification-service/evm-service/scanner/store"
+	"notification-service/evm-service/internal/scanner"
+	"notification-service/evm-service/internal/scanner/store"
 	"notification-service/internal/backoff"
 	"notification-service/internal/events"
 	"notification-service/internal/postgres"
