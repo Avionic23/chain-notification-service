@@ -18,7 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"notification-service/evm-service/internal/rpc"
-	"notification-service/evm-service/scanner/store"
+	"notification-service/evm-service/internal/scanner/store"
 	"notification-service/internal/backoff"
 	"notification-service/internal/events"
 	mq "notification-service/message-queue"
