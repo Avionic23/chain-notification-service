@@ -31,8 +31,8 @@ import (
 	"syscall"
 
 	"notification-service/evm-service/internal/rpc"
-	"notification-service/evm-service/scanner"
-	"notification-service/evm-service/scanner/store"
+	"notification-service/evm-service/internal/scanner"
+	"notification-service/evm-service/internal/scanner/store"
 	"notification-service/internal/postgres"
 	rabbitmq "notification-service/message-queue/rabbit-mq"
 )

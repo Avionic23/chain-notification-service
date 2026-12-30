@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"notification-service/evm-service/internal/rpc"
-	"notification-service/evm-service/scanner"
+	"notification-service/evm-service/internal/scanner"
 )
 
 // env returns a getenv over a valid minimal environment with overrides

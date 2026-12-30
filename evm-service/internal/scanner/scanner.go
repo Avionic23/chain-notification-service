@@ -22,7 +22,7 @@ import (
 	"github.com/ethereum/go-ethereum/core/types"
 
 	"notification-service/evm-service/internal/rpc"
-	"notification-service/evm-service/scanner/store"
+	"notification-service/evm-service/internal/scanner/store"
 	"notification-service/internal/backoff"
 	"notification-service/internal/chain"
 	"notification-service/internal/events"

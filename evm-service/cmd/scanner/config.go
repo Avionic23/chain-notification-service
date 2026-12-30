@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"notification-service/evm-service/internal/rpc"
-	"notification-service/evm-service/scanner"
+	"notification-service/evm-service/internal/scanner"
 	"notification-service/internal/chain"
 )
 
