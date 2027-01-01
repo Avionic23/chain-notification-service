@@ -89,6 +89,9 @@ func kindOf(err error) error {
 	if _, ok := errors.AsType[tagRejectedError](err); ok {
 		return ErrUnsupported
 	}
+	if _, ok := errors.AsType[inconsistentError](err); ok {
+		return ErrTransient
+	}
 
 	// A null result: ethclient turns it into ethereum.NotFound.
 	if errors.Is(err, ethereum.NotFound) {
